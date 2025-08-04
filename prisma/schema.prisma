@@ -1,9 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -13,20 +10,283 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+enum UserRole {
+  USER
+  RUNNER
+  MODERATOR
+  ADMIN
 }
 
-model Post {
+enum BookingStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+  COMPLETED
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum ReviewType {
+  USER_TO_RUNNER
+  RUNNER_TO_USER
+}
+
+enum NotificationType {
+  BOOKING_UPDATE
+  NEW_MESSAGE
+  REVIEW_RECEIVED
+  PAYMENT_RECEIVED
+  MODERATION_ACTION
+  SYSTEM
+}
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  name          String?
+  password      String
+  role          UserRole @default(USER)
+  avatar        String?
+  phone         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  userProfile       UserProfile?
+  runnerProfile     RunnerProfile?
+  bookingsAsUser    Booking[]       @relation("UserBookings")
+  bookingsAsRunner  Booking[]       @relation("RunnerBookings")
+  reviewsGiven      Review[]        @relation("ReviewsGiven")
+  reviewsReceived   Review[]        @relation("ReviewsReceived")
+  sentMessages      Message[]       @relation("MessageSender")
+  receivedMessages  Message[]       @relation("MessageReceiver")
+  notifications     Notification[]
+  payments          Payment[]
+  reportsCreated    Report[]        @relation("ReportsCreated")
+  reportsAgainst    Report[]        @relation("ReportsAgainst")
+
+  @@map("users")
+}
+
+model UserProfile {
+  id          String @id @default(cuid())
+  userId      String @unique
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  bio         String?
+  location    String?
+  preferences Json?
+
+  @@map("user_profiles")
+}
+
+model RunnerProfile {
+  id              String @id @default(cuid())
+  userId          String @unique
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  bio             String?
+  location        String
+  hourlyRate      Float
+  isActive        Boolean @default(true)
+  isVerified      Boolean @default(false)
+  totalRating     Float   @default(0)
+  reviewCount     Int     @default(0)
+  completedTasks  Int     @default(0)
+  
+  // Relations
+  services        RunnerService[]
+  availability    AvailabilitySlot[]
+  
+  @@map("runner_profiles")
+}
+
+model ServiceCategory {
+  id          String @id @default(cuid())
+  name        String @unique
+  description String?
+  icon        String?
+  
+  services    Service[]
+  
+  @@map("service_categories")
+}
+
+model Service {
+  id          String @id @default(cuid())
+  name        String
+  description String?
+  categoryId  String
+  category    ServiceCategory @relation(fields: [categoryId], references: [id])
+  
+  runnerServices RunnerService[]
+  bookings       Booking[]
+  
+  @@unique([name, categoryId])
+  @@map("services")
+}
+
+model RunnerService {
+  id        String @id @default(cuid())
+  runnerId  String
+  serviceId String
+  runner    RunnerProfile @relation(fields: [runnerId], references: [id], onDelete: Cascade)
+  service   Service       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  
+  @@unique([runnerId, serviceId])
+  @@map("runner_services")
+}
+
+model AvailabilitySlot {
+  id          String   @id @default(cuid())
+  runnerId    String
+  runner      RunnerProfile @relation(fields: [runnerId], references: [id], onDelete: Cascade)
+  
+  startTime   DateTime
+  endTime     DateTime
+  isAvailable Boolean  @default(true)
+  isRecurring Boolean  @default(false)
+  
+  @@map("availability_slots")
+}
+
+model Booking {
+  id              String        @id @default(cuid())
+  userId          String
+  runnerId        String
+  serviceId       String
+  
+  user            User          @relation("UserBookings", fields: [userId], references: [id])
+  runner          User          @relation("RunnerBookings", fields: [runnerId], references: [id])
+  service         Service       @relation(fields: [serviceId], references: [id])
+  
+  title           String
+  description     String
+  location        String
+  startTime       DateTime
+  endTime         DateTime
+  duration        Int           // in minutes
+  status          BookingStatus @default(PENDING)
+  totalPrice      Float
+  
+  // Relations
+  messages        Message[]
+  reviews         Review[]
+  payments        Payment[]
+  notifications   Notification[]
+  
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  
+  @@map("bookings")
+}
+
+model Message {
   id        String   @id @default(cuid())
-  title     String
-  content   String?
-  published Boolean  @default(false)
-  authorId  String
+  bookingId String
+  senderId  String
+  receiverId String
+  
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  sender    User     @relation("MessageSender", fields: [senderId], references: [id])
+  receiver  User     @relation("MessageReceiver", fields: [receiverId], references: [id])
+  
+  content   String
+  isRead    Boolean  @default(false)
+  
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  
+  @@map("messages")
+}
+
+model Review {
+  id          String     @id @default(cuid())
+  bookingId   String
+  reviewerId  String
+  revieweeId  String
+  
+  booking     Booking    @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  reviewer    User       @relation("ReviewsGiven", fields: [reviewerId], references: [id])
+  reviewee    User       @relation("ReviewsReceived", fields: [revieweeId], references: [id])
+  
+  rating      Int        // 1-5
+  comment     String?
+  type        ReviewType
+  
+  createdAt   DateTime   @default(now())
+  
+  @@unique([bookingId, reviewerId])
+  @@map("reviews")
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  bookingId     String
+  userId        String
+  
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id])
+  
+  amount        Float
+  status        PaymentStatus @default(PENDING)
+  stripePaymentIntentId String?
+  stripeRefundId String?
+  
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  
+  @@map("payments")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  title     String
+  message   String
+  type      NotificationType
+  isRead    Boolean          @default(false)
+  
+  // Optional relations
+  bookingId String?
+  booking   Booking?         @relation(fields: [bookingId], references: [id])
+  
+  createdAt DateTime         @default(now())
+  
+  @@map("notifications")
+}
+
+model Report {
+  id          String   @id @default(cuid())
+  reporterId  String
+  reportedId  String
+  
+  reporter    User     @relation("ReportsCreated", fields: [reporterId], references: [id])
+  reported    User     @relation("ReportsAgainst", fields: [reportedId], references: [id])
+  
+  reason      String
+  description String
+  status      String   @default("PENDING") // PENDING, RESOLVED, DISMISSED
+  
+  // Context
+  bookingId   String?
+  messageId   String?
+  reviewId    String?
+  
+  resolvedBy  String?
+  resolvedAt  DateTime?
+  resolution  String?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@map("reports")
 }
